@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive,nosnippet,noimageindex">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; connect-src 'self'; img-src blob: data:; media-src blob:; style-src 'unsafe-inline' blob:; font-src blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Design preview</title><link rel="icon" href="data:,">
+<style>body{background:#f9f6ee;color:#173c37;margin:0;font:16px/1.5 system-ui;display:grid;min-height:95svh;place-items:center}main{max-width:28em;text-align:center;padding:2em}h1{font:400 2.2em/1.2 Georgia;letter-spacing:-.04em}</style></head>
+<body><main><h1>Design preview</h1><p id="status">Use the complete preview link in the email to open this site.</p><noscript>Please enable JavaScript to open your preview.</noscript></main>
+<script>
+(async function(){
+ const status=document.getElementById('status'), token=location.hash.slice(1).split('~')[0];
+ if(!/^[A-Za-z0-9_-]{43}$/.test(token)){
+  window.addEventListener('hashchange',()=>location.reload());
+  return;
+ }
+ status.textContent='Opening your preview…';
+ const data=base64=>Uint8Array.from(atob(base64.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
+ try{
+  const key=await crypto.subtle.importKey('raw',data(token),'AES-GCM',false,['decrypt']);
+  const fileCount=2;
+  const encrypted=await Promise.all(Array.from({length:fileCount},async(_,i)=>{
+   const part=await fetch('part-'+i+'.bin',{referrerPolicy:'no-referrer'});
+   if(!part.ok)throw Error();
+   return part.arrayBuffer();
+  }));
+  const bytes=new Uint8Array(await new Blob(encrypted).arrayBuffer());
+  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12),additionalData:new TextEncoder().encode('concept-1')},key,bytes.slice(12));
+  const stream=new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const {assets,pages,styles,scripts}=await new Response(stream).json();
+  const page=new URLSearchParams(location.search).get('view')||'index';
+  if(!Object.hasOwn(pages,page))throw Error();
+  const links={};
+  const blob=(content,type)=>URL.createObjectURL(new Blob([content],{type}));
+  for(const [name,[mime,val]] of Object.entries(assets))links[name]=blob(data(val),mime);
+  for(const [name,css] of Object.entries(styles)){
+   const prefix=name.includes('/')?name.slice(0,name.lastIndexOf('/')+1):'';
+   links[name]=blob(css.replace(/url\((['"]?)([^'")]+)\1\)/g,(all,q,u)=>links[prefix+u.replace(/^\.\//,'')]?'url("'+links[prefix+u.replace(/^\.\//,'')]+'")':all),'text/css');
+  }
+  for(const [name,js] of Object.entries(scripts))links[name]=blob(js,'text/javascript');
+  const local=src=>{if(src.startsWith('./'))src=src.slice(2);if(src.startsWith('data:'))return src;if(!links[src])throw Error('Missing asset');return links[src]};
+  const section=hash=>hash.includes('~')?'#'+hash.slice(hash.indexOf('~')+1):'';
+  const hashFor=hash=>'#'+token+(hash?'~'+hash.slice(1):'');
+  const address=href=>{
+   if(href.startsWith('./#'))href='index.html'+href.slice(2);else if(href.startsWith('./'))href=href.slice(2);
+   if(!href)href='index.html'+href;
+   if(links[href])return links[href];
+   if(href.startsWith('#'))return hashFor(href);
+   const m=href.match(/^([a-z-]+)\.html(?:\?([^#]+))?(#.*)?$/);
+   return m?'?view='+m[1]+(m[2]?'&'+m[2]:'')+hashFor(m[3]):href;
+  };
+  const html=pages[page].replace(/(<(?:a|link|image)\b[^>]*?\s)href="([^"]+)"/gi,(_,start,v)=>start+'href="'+address(v)+'"')
+   .replace(/((?:style)="[^"]*)url\('([^']+)'\)/g,(_,start,v)=>start+"url('"+local(v)+"')")
+   .replace(/ src="([^"]+)"/g,(_,v)=>' src="'+local(v)+'"')
+   .replace(/ srcset="([^"]+)"/g,(_,v)=>' srcset="'+v.split(',').map(item=>{const [src,size]=item.trim().split(/\s+/);return local(src)+' '+size}).join(', ')+'"')
+   .replace(/<head>/i,'<head><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow,noarchive">');
+  const jump=()=>{
+   if(location.hash.slice(1).split('~')[0]!==token){location.reload();return}
+   const id=section(location.hash).slice(1);
+   if(id)document.getElementById(id)?.scrollIntoView({block:'start'});
+  };
+  document.open();
+  window.previewAsset=local;
+  window.previewAddress=address;
+  window.previewSection=section;
+  window.previewHash=hashFor;
+  window.addEventListener('hashchange',()=>requestAnimationFrame(jump));
+  window.addEventListener('load',()=>requestAnimationFrame(jump),{once:true});
+  document.write(html);
+  document.close();
+ }catch{
+  status.textContent='This preview could not open. Please use the full link from the email or ask for a fresh one.';
+  window.addEventListener('hashchange',()=>location.reload());
+ }
+})();
+</script></body></html>
